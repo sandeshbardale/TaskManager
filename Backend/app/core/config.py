@@ -29,7 +29,11 @@ class Settings(BaseSettings):
     SECRET_KEY: str
     ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 30
-    CORS_ORIGINS: Annotated[list[str], NoDecode] = ["http://localhost:3000"]
+    CORS_ORIGINS: Annotated[list[str], NoDecode] = [
+        "http://localhost:3000",
+        "http://localhost:5173",
+        "https://taskmanager12-iota.vercel.app",
+    ]
 
     model_config = SettingsConfigDict(
         env_file=(_BACKEND_DIR / ".env", _ROOT_DIR / ".env.local"),

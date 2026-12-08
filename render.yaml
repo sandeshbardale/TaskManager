@@ -21,5 +21,5 @@ services:
       - key: DATABASE_URL_UNPOOLED
         sync: false
       - key: CORS_ORIGINS
-        value: http://localhost:5173
+        value: http://localhost:5173,https://taskmanager12-iota.vercel.app
 
