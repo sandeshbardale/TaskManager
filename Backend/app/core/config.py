@@ -55,13 +55,20 @@ class Settings(BaseSettings):
     def parse_cors_origins(cls, value: str | list[str]) -> list[str]:
         """Accept either a JSON array or comma-separated origin URLs."""
         if isinstance(value, str):
-            stripped = value.strip()
+            stripped = value.strip().strip("\"'")
             if not stripped:
                 return []
             if stripped.startswith("["):
-                return json.loads(stripped)
-            return [origin.strip() for origin in stripped.split(",") if origin.strip()]
-        return value
+                origins = json.loads(stripped)
+            else:
+                origins = stripped.split(",")
+        else:
+            origins = value
+        return [
+            normalized
+            for origin in origins
+            if (normalized := str(origin).strip().strip("\"'").rstrip("/"))
+        ]
 
 
 settings = Settings()
