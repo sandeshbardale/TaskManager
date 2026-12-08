@@ -1,11 +1,74 @@
 import apiClient from "@/api/client";
-import { DEFAULT_PAGE_SIZE } from "@/utils/constants";
+import { DEFAULT_PAGE_SIZE, TASK_PRIORITIES } from "@/utils/constants";
+
+const TASK_META_STORAGE_KEY = "task_tracker_task_meta";
 
 const PRIORITY_RANK = {
   LOW: 1,
   MEDIUM: 2,
   HIGH: 3,
 };
+
+let backendSupportsTaskMeta = false;
+
+function readTaskMetaMap() {
+  try {
+    const raw = localStorage.getItem(TASK_META_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function writeTaskMetaMap(metaMap) {
+  try {
+    localStorage.setItem(TASK_META_STORAGE_KEY, JSON.stringify(metaMap));
+  } catch {
+    // Ignore storage quota or private-mode errors.
+  }
+}
+
+function saveTaskMeta(taskId, updates) {
+  const key = String(taskId);
+  const metaMap = readTaskMetaMap();
+  const current = metaMap[key] ?? {};
+  const next = { ...current };
+
+  if ("priority" in updates && updates.priority !== undefined) {
+    next.priority = updates.priority;
+  }
+  if ("due_date" in updates) {
+    next.due_date = updates.due_date ?? null;
+  }
+
+  metaMap[key] = next;
+  writeTaskMetaMap(metaMap);
+  return next;
+}
+
+function removeTaskMeta(taskId) {
+  const key = String(taskId);
+  const metaMap = readTaskMetaMap();
+  if (!(key in metaMap)) return;
+  delete metaMap[key];
+  writeTaskMetaMap(metaMap);
+}
+
+function mergeTaskMeta(task, metaMap) {
+  if (!task || typeof task !== "object") return task;
+  if ("priority" in task || "due_date" in task) {
+    backendSupportsTaskMeta = true;
+  }
+
+  const stored = metaMap[String(task.id)];
+  return {
+    ...task,
+    priority: task.priority ?? stored?.priority ?? TASK_PRIORITIES.MEDIUM,
+    due_date: task.due_date !== undefined ? task.due_date : (stored?.due_date ?? null),
+  };
+}
 
 function applyClientFallback(items, params) {
   let result = [...items];
@@ -61,13 +124,16 @@ function applyClientFallback(items, params) {
 function normalizeTasksResponse(data, params = {}) {
   const page = params.page || 1;
   const pageSize = params.page_size || DEFAULT_PAGE_SIZE;
+  const metaMap = readTaskMetaMap();
 
   if (Array.isArray(data)) {
-    return applyClientFallback(data, { ...params, page, page_size: pageSize });
+    const mergedItems = data.map((item) => mergeTaskMeta(item, metaMap));
+    return applyClientFallback(mergedItems, { ...params, page, page_size: pageSize });
   }
 
+  const rawItems = Array.isArray(data?.items) ? data.items : [];
   return {
-    items: Array.isArray(data?.items) ? data.items : [],
+    items: rawItems.map((item) => mergeTaskMeta(item, metaMap)),
     total: typeof data?.total === "number" ? data.total : 0,
     page: typeof data?.page === "number" ? data.page : page,
     page_size: typeof data?.page_size === "number" ? data.page_size : pageSize,
@@ -99,14 +165,32 @@ export async function createTask({ title, list_id, due_date, priority }) {
   }
 
   const { data } = await apiClient.post("/tasks", payload);
-  return data;
+  if (data?.id != null && !("priority" in data || "due_date" in data)) {
+    saveTaskMeta(data.id, {
+      priority: priority ?? TASK_PRIORITIES.MEDIUM,
+      due_date: due_date ?? null,
+    });
+  }
+  return mergeTaskMeta(data, readTaskMetaMap());
 }
 
 export async function updateTask(taskId, updates) {
+  const hasMetaUpdate = "priority" in updates || "due_date" in updates;
+  const hasServerUpdate = "is_done" in updates || "title" in updates;
+
+  if (hasMetaUpdate) {
+    saveTaskMeta(taskId, updates);
+  }
+
+  if (!hasServerUpdate && !backendSupportsTaskMeta) {
+    return { id: taskId, ...updates };
+  }
+
   const { data } = await apiClient.patch(`/tasks/${taskId}`, updates);
-  return data;
+  return mergeTaskMeta(data, readTaskMetaMap());
 }
 
 export async function deleteTask(taskId) {
   await apiClient.delete(`/tasks/${taskId}`);
+  removeTaskMeta(taskId);
 }
